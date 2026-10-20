@@ -35,23 +35,6 @@ sqlite3 *directory_open(const char *path)
     return db;
 }
 
-int sql_escape(const char *name, char *out, size_t size)
-{
-    size_t w = 0;
-
-    for (const char *p = name; *p != '\0'; p++) {
-        if (w + (*p == '\'' ? 2 : 1) >= size)
-            return -1;
-        if (*p == '\'')
-            out[w++] = '\'';
-        out[w++] = *p;
-    }
-    if (w >= size)
-        return -1;
-    out[w] = '\0';
-    return 0;
-}
-
 static void print_member(sqlite3_stmt *st, FILE *out)
 {
     int rows = 0;
@@ -91,32 +74,23 @@ static void cmd_whois(sqlite3 *db, const char *name, FILE *out)
     sqlite3_finalize(st);
 }
 
-/* Case-insensitive lookup. lower() needs a literal, so the name is quoted
- * and every quote in it is doubled first. */
+/* Case-insensitive lookup, through a bound parameter like every other query. */
 static void cmd_lookup(sqlite3 *db, const char *name, FILE *out)
 {
-    char escaped[2 * MAX_NAME + 2];
-    char *sql;
+    sqlite3_stmt *st;
 
-    if (sql_escape(name, escaped, sizeof escaped) != 0) {
+    if (strlen(name) >= MAX_NAME) {
         fputs("ERR name too long\n", out);
         return;
     }
-    sql = sqlite3_mprintf("SELECT name, role FROM members"
-                          " WHERE lower(name) = lower(\"%s\")", escaped);
-    if (sql == NULL) {
+    if (sqlite3_prepare_v2(db, "SELECT name, role FROM members"
+                               " WHERE lower(name) = lower(?1)", -1, &st, NULL) != SQLITE_OK) {
         fputs("ERR database\n", out);
         return;
     }
-    sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {
-        fputs("ERR database\n", out);
-        sqlite3_free(sql);
-        return;
-    }
+    sqlite3_bind_text(st, 1, name, -1, SQLITE_STATIC);
     print_member(st, out);
     sqlite3_finalize(st);
-    sqlite3_free(sql);
 }
 
 static void cmd_token(const struct session *s, const char *name, FILE *out)
